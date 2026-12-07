@@ -17,20 +17,30 @@ h2{margin:5px 0 12px}
 button,.upload-label{border:0;border-radius:9px;padding:11px 14px;background:#7546df;color:white;font-weight:bold;cursor:pointer;margin:4px}
 button:hover,.upload-label:hover{opacity:.85}
 button.active{background:#e94f9f}
-input,select{padding:9px;border:1px solid #ddd;border-radius:8px;margin:5px}
+input{padding:9px;border:1px solid #ddd;border-radius:8px;margin:5px}
 .toolbar{display:flex;flex-wrap:wrap;align-items:center;gap:5px}
-canvas{display:block;width:100%;height:auto;max-height:70vh;background:white;border:2px solid #ddd;border-radius:10px;touch-action:none}
+.canvas-wrap{position:relative;width:100%;aspect-ratio:1000/650;max-height:70vh;margin-top:10px;border:2px solid #ddd;border-radius:10px;overflow:hidden;background:white}
+.canvas-wrap canvas{position:absolute;inset:0;width:100%;height:100%;display:block}
+#bgCanvas{z-index:1;pointer-events:none}
+#paintCanvas{z-index:2;pointer-events:none}
+#outlineCanvas{z-index:3;pointer-events:none}
+#canvas{z-index:4;touch-action:none;background:transparent}
 #login{max-width:420px;margin:50px auto;text-align:center}
 #app{display:none}
 #login input{width:90%;padding:13px}
 #status{color:#665b80;font-size:13px}
-#colour{width:48px;height:40px;padding:2px}
 .category{display:flex;flex-wrap:wrap;gap:5px}
 footer{text-align:center;padding:25px;color:#766e88;font-size:13px}
-@media(max-width:600px){header h1{font-size:21px}.container{padding:9px}.panel{padding:10px}button{padding:10px;font-size:13px}}
+@media(max-width:600px){
+ header h1{font-size:21px}
+ .container{padding:9px}
+ .panel{padding:10px}
+ button{padding:10px;font-size:13px}
+}
 </style>
 </head>
 <body>
+
 <header>
 <h1>🎨 Colour World Drawing Studio</h1>
 <p>Imagine • Draw • Colour • Create</p>
@@ -54,25 +64,41 @@ footer{text-align:center;padding:25px;color:#766e88;font-size:13px}
 
 <div class="panel">
 <h2>🖌️ Drawing Studio</h2>
+
 <div class="toolbar">
 <button class="active" data-tool="brush" onclick="setTool('brush',this)">Brush</button>
 <button data-tool="eraser" onclick="setTool('eraser',this)">Eraser</button>
+<button data-tool="fill" onclick="setTool('fill',this)">🪣 Fill Tool</button>
 <button data-tool="line" onclick="setTool('line',this)">Line</button>
 <button data-tool="rect" onclick="setTool('rect',this)">Rectangle</button>
 <button data-tool="circle" onclick="setTool('circle',this)">Circle</button>
-<label>Colour <input type="color" id="colour" value="#222222"></label>
-<label>Size <input type="range" id="size" min="1" max="40" value="5"></label>
 </div>
+
+<div class="toolbar">
+<label>Colour <input type="color" id="colour" value="#ff3333"></label>
+<label>Brush Size <input type="range" id="size" min="1" max="40" value="5"></label>
+<label>Background <input type="color" id="background" value="#ffffff"></label>
+</div>
+
 <div class="toolbar">
 <button onclick="undo()">↶ Undo</button>
 <button onclick="redo()">↷ Redo</button>
 <button onclick="clearCanvas()">Clear</button>
 <button onclick="saveArtwork()">Save on Device</button>
 <button onclick="downloadPNG()">Download PNG</button>
-<label class="upload-label">Upload Photo <input type="file" id="photo" accept="image/*" hidden></label>
+<label class="upload-label">Upload Photo
+<input type="file" id="photo" accept="image/*" hidden>
+</label>
 </div>
+
+<div class="canvas-wrap">
+<canvas id="bgCanvas" width="1000" height="650"></canvas>
+<canvas id="paintCanvas" width="1000" height="650"></canvas>
+<canvas id="outlineCanvas" width="1000" height="650"></canvas>
 <canvas id="canvas" width="1000" height="650"></canvas>
-<p id="status">Your artwork is stored on this device only when you save it.</p>
+</div>
+
+<p id="status">Choose a colouring page, then use Brush or Fill Tool inside a closed outline.</p>
 </div>
 
 <div class="panel">
@@ -85,124 +111,582 @@ footer{text-align:center;padding:25px;color:#766e88;font-size:13px}
 <button onclick="template('butterfly')">🦋 Butterfly</button>
 <button onclick="template('heart')">❤️ Heart</button>
 </div>
-<p><small>Choose Brush or Eraser above, then colour inside the outline. More colouring pages can be added in future updates.</small></p>
 </div>
 </div>
 
 <footer>Colour World Drawing Studio · Your creativity, your device.</footer>
 
 <script>
-const canvas=document.getElementById('canvas');
-const ctx=canvas.getContext('2d');
-let drawing=false, tool='brush',startX=0,startY=0;
-let undoStack=[],redoStack=[];
+const W=1000,H=650;
+const inputCanvas=document.getElementById('canvas');
+const inputCtx=inputCanvas.getContext('2d');
+const paintCanvas=document.getElementById('paintCanvas');
+const paintCtx=paintCanvas.getContext('2d',{willReadFrequently:true});
+const outlineCanvas=document.getElementById('outlineCanvas');
+const outlineCtx=outlineCanvas.getContext('2d',{willReadFrequently:true});
+const bgCanvas=document.getElementById('bgCanvas');
+const bgCtx=bgCanvas.getContext('2d');
+
+let tool='brush';
+let drawing=false;
+let startX=0,startY=0,lastX=0,lastY=0;
 let user='';
+let bgColor='#ffffff';
+let hasTemplate=false;
+let activeMask=null;
+let undoStack=[];
+let redoStack=[];
+let previewData=null;
+
+function status(message){
+ document.getElementById('status').textContent=message;
+}
+
+function paintBackground(){
+ bgCtx.fillStyle=bgColor;
+ bgCtx.fillRect(0,0,W,H);
+}
+
+function setTool(name,button){
+ tool=name;
+ document.querySelectorAll('[data-tool]').forEach(b=>b.classList.remove('active'));
+ button.classList.add('active');
+}
+
+function position(e){
+ const r=inputCanvas.getBoundingClientRect();
+ return {
+  x:Math.max(0,Math.min(W-1,Math.floor((e.clientX-r.left)*W/r.width))),
+  y:Math.max(0,Math.min(H-1,Math.floor((e.clientY-r.top)*H/r.height)))
+ };
+}
+
+function dataURL(canvas){
+ return canvas.toDataURL('image/png');
+}
+
+function snapshot(){
+ undoStack.push({
+  paint:dataURL(paintCanvas),
+  outline:dataURL(outlineCanvas),
+  bg:bgColor,
+  template:hasTemplate
+ });
+ if(undoStack.length>20)undoStack.shift();
+ redoStack=[];
+}
+
+function loadImageToCanvas(url,canvas,callback){
+ const c=canvas.getContext('2d');
+ const img=new Image();
+ img.onload=()=>{
+  c.clearRect(0,0,W,H);
+  c.drawImage(img,0,0,W,H);
+  if(callback)callback();
+ };
+ img.src=url;
+}
+
+function restore(state){
+ bgColor=state.bg||'#ffffff';
+ hasTemplate=!!state.template;
+ document.getElementById('background').value=bgColor;
+ paintBackground();
+
+ loadImageToCanvas(state.paint,paintCanvas,()=>{
+  loadImageToCanvas(state.outline,outlineCanvas);
+ });
+ activeMask=null;
+}
+
+function undo(){
+ if(!undoStack.length)return;
+ redoStack.push({
+  paint:dataURL(paintCanvas),
+  outline:dataURL(outlineCanvas),
+  bg:bgColor,
+  template:hasTemplate
+ });
+ restore(undoStack.pop());
+}
+
+function redo(){
+ if(!redoStack.length)return;
+ undoStack.push({
+  paint:dataURL(paintCanvas),
+  outline:dataURL(outlineCanvas),
+  bg:bgColor,
+  template:hasTemplate
+ });
+ restore(redoStack.pop());
+}
+
+function clearLayers(){
+ paintCtx.clearRect(0,0,W,H);
+ outlineCtx.clearRect(0,0,W,H);
+ hasTemplate=false;
+ activeMask=null;
+}
 
 function login(){
  const name=document.getElementById('username').value.trim();
- if(!name){document.getElementById('loginMessage').textContent='Please enter a username.';return;}
+ if(!name){
+  document.getElementById('loginMessage').textContent='Please enter a username.';
+  return;
+ }
  user=name;
  document.getElementById('welcome').textContent=user;
  document.getElementById('login').style.display='none';
  document.getElementById('app').style.display='block';
+
  const saved=localStorage.getItem('cw-art-'+user);
- if(saved){const img=new Image();img.onload=()=>ctx.drawImage(img,0,0);img.src=saved;}
- else resetCanvas();
+ if(saved){
+  try{
+   const data=JSON.parse(saved);
+   if(data.paint&&data.outline){
+    bgColor=data.bg||'#ffffff';
+    hasTemplate=!!data.template;
+    document.getElementById('background').value=bgColor;
+    paintBackground();
+    loadImageToCanvas(data.paint,paintCanvas);
+    loadImageToCanvas(data.outline,outlineCanvas);
+   }else{
+    loadImageToCanvas(saved,paintCanvas);
+    paintBackground();
+   }
+  }catch(e){
+   loadImageToCanvas(saved,paintCanvas);
+   paintBackground();
+  }
+ }else{
+  clearLayers();
+  paintBackground();
+ }
 }
+
 function logout(){
  document.getElementById('app').style.display='none';
  document.getElementById('login').style.display='block';
  user='';
 }
-function resetCanvas(){ctx.fillStyle='white';ctx.fillRect(0,0,canvas.width,canvas.height);}
-function snapshot(){undoStack.push(canvas.toDataURL());if(undoStack.length>30)undoStack.shift();redoStack=[];}
-function restore(data){let img=new Image();img.onload=()=>{ctx.clearRect(0,0,canvas.width,canvas.height);ctx.drawImage(img,0,0);};img.src=data;}
-function undo(){if(!undoStack.length)return;redoStack.push(canvas.toDataURL());restore(undoStack.pop());}
-function redo(){if(!redoStack.length)return;undoStack.push(canvas.toDataURL());restore(redoStack.pop());}
-function setTool(t,btn){tool=t;document.querySelectorAll('[data-tool]').forEach(b=>b.classList.remove('active'));btn.classList.add('active');}
-function position(e){
- const r=canvas.getBoundingClientRect();
- return {x:(e.clientX-r.left)*canvas.width/r.width,y:(e.clientY-r.top)*canvas.height/r.height};
-}
-function down(e){
- e.preventDefault();const p=position(e);
- snapshot();drawing=true;startX=p.x;startY=p.y;
- if(tool==='brush'||tool==='eraser'){
- ctx.beginPath();ctx.moveTo(p.x,p.y);ctx.lineCap='round';ctx.lineJoin='round';
- ctx.strokeStyle=tool==='eraser'?'white':document.getElementById('colour').value;
- ctx.lineWidth=document.getElementById('size').value;
- ctx.lineTo(p.x+.1,p.y+.1);ctx.stroke();
- }
-}
-function move(e){
- if(!drawing)return;e.preventDefault();const p=position(e);
- if(tool==='brush'||tool==='eraser'){
- ctx.strokeStyle=tool==='eraser'?'white':document.getElementById('colour').value;
- ctx.lineWidth=document.getElementById('size').value;
- ctx.lineTo(p.x,p.y);ctx.stroke();
- }else{
- restorePreview();
- ctx.strokeStyle=document.getElementById('colour').value;
- ctx.lineWidth=document.getElementById('size').value;
- ctx.beginPath();
- if(tool==='line'){ctx.moveTo(startX,startY);ctx.lineTo(p.x,p.y);}
- if(tool==='rect')ctx.rect(startX,startY,p.x-startX,p.y-startY);
- if(tool==='circle'){let r=Math.hypot(p.x-startX,p.y-startY);ctx.arc(startX,startY,r,0,Math.PI*2);}
- ctx.stroke();
- }
-}
-let previewBase='';
-function restorePreview(){if(!previewBase)return;let img=new Image();img.src=previewBase;if(img.complete)ctx.drawImage(img,0,0);}
-function up(e){
- if(!drawing)return;drawing=false;
- if(tool!=='brush'&&tool!=='eraser'){
- const p=position(e);
- ctx.strokeStyle=document.getElementById('colour').value;
- ctx.lineWidth=document.getElementById('size').value;
- ctx.beginPath();
- if(tool==='line'){ctx.moveTo(startX,startY);ctx.lineTo(p.x,p.y);}
- if(tool==='rect')ctx.rect(startX,startY,p.x-startX,p.y-startY);
- if(tool==='circle'){let r=Math.hypot(p.x-startX,p.y-startY);ctx.arc(startX,startY,r,0,Math.PI*2);}
- ctx.stroke();
- }
- previewBase='';
-}
-canvas.addEventListener('pointerdown',e=>{previewBase=canvas.toDataURL();down(e);});
-canvas.addEventListener('pointermove',move);
-canvas.addEventListener('pointerup',up);
-canvas.addEventListener('pointercancel',up);
-function clearCanvas(){if(confirm('Clear your drawing?')){snapshot();resetCanvas();}}
-function saveArtwork(){
- if(!user){alert('Please enter the studio first.');return;}
- try{localStorage.setItem('cw-art-'+user,canvas.toDataURL());document.getElementById('status').textContent='Artwork saved on this device.';}
- catch(e){document.getElementById('status').textContent='Device storage is full. Download your artwork as PNG instead.';}
-}
-function downloadPNG(){
- const a=document.createElement('a');a.download='colour-world-artwork.png';a.href=canvas.toDataURL('image/png');a.click();
-}
-document.getElementById('photo').addEventListener('change',e=>{
- const file=e.target.files[0];if(!file)return;
- const img=new Image();img.onload=()=>{snapshot();ctx.drawImage(img,0,0,canvas.width,canvas.height);URL.revokeObjectURL(img.src);};
- img.src=URL.createObjectURL(file);e.target.value='';
+
+document.getElementById('background').addEventListener('input',e=>{
+ bgColor=e.target.value;
+ paintBackground();
 });
+
+function hexRGB(hex){
+ return [
+  parseInt(hex.slice(1,3),16),
+  parseInt(hex.slice(3,5),16),
+  parseInt(hex.slice(5,7),16)
+ ];
+}
+
+/* Find the closed region enclosed by the black outline. */
+function getRegionMask(sx,sy){
+ const image=outlineCtx.getImageData(0,0,W,H);
+ const data=image.data;
+ const total=W*H;
+ const visited=new Uint8Array(total);
+ const queue=new Int32Array(total);
+ let head=0,tail=0;
+
+ function isWall(pixel){
+  const i=pixel*4;
+  const alpha=data[i+3];
+  if(alpha<35)return false;
+  const lum=(data[i]*0.299)+(data[i+1]*0.587)+(data[i+2]*0.114);
+  return lum<215;
+ }
+
+ const start=sy*W+sx;
+ if(isWall(start))return null;
+
+ queue[tail++]=start;
+ visited[start]=1;
+
+ // Large regions usually mean the tap was outside the drawing
+ // or the outline has an opening.
+ const maxRegion=Math.floor(total*0.68);
+
+ while(head<tail){
+  const p=queue[head++];
+  if(tail>maxRegion)return null;
+
+  const x=p%W;
+  const y=Math.floor(p/W);
+
+  const neighbours=[];
+  if(x>0)neighbours.push(p-1);
+  if(x<W-1)neighbours.push(p+1);
+  if(y>0)neighbours.push(p-W);
+  if(y<H-1)neighbours.push(p+W);
+
+  for(let n=0;n<neighbours.length;n++){
+   const q=neighbours[n];
+   if(!visited[q]&&!isWall(q)){
+    visited[q]=1;
+    queue[tail++]=q;
+   }
+  }
+ }
+
+ // A region that reaches most of the page is not a safe fill area.
+ if(tail<8||tail>maxRegion)return null;
+
+ const mask=new Uint8Array(total);
+ for(let i=0;i<tail;i++)mask[queue[i]]=1;
+ return mask;
+}
+
+function applyColour(mask,hex){
+ if(!mask)return;
+ const image=paintCtx.getImageData(0,0,W,H);
+ const data=image.data;
+ const rgb=hexRGB(hex);
+
+ for(let p=0;p<mask.length;p++){
+  if(mask[p]){
+   const i=p*4;
+   data[i]=rgb[0];
+   data[i+1]=rgb[1];
+   data[i+2]=rgb[2];
+   data[i+3]=255;
+  }
+ }
+ paintCtx.putImageData(image,0,0);
+}
+
+function fillAt(x,y){
+ if(!hasTemplate){
+  status('Choose a colouring page first to use boundary-protected Fill Tool.');
+  return;
+ }
+ const mask=getRegionMask(x,y);
+ if(!mask){
+  status('This area is not closed. Tap inside a closed shape, away from its black border.');
+  return;
+ }
+ snapshot();
+ applyColour(mask,document.getElementById('colour').value);
+ status('Area filled. The black outline remains visible.');
+}
+
+/* Brush is drawn temporarily, then clipped to the selected closed region. */
+function paintStroke(mask,drawFunction){
+ const temp=document.createElement('canvas');
+ temp.width=W;
+ temp.height=H;
+ const t=temp.getContext('2d');
+ drawFunction(t);
+
+ if(!mask){
+  paintCtx.drawImage(temp,0,0);
+  return;
+ }
+
+ const stroke=t.getImageData(0,0,W,H);
+ const pixels=stroke.data;
+
+ for(let p=0;p<mask.length;p++){
+  if(!mask[p]){
+   pixels[p*4+3]=0;
+  }
+ }
+ t.putImageData(stroke,0,0);
+ paintCtx.drawImage(temp,0,0);
+}
+
+function brushSegment(x1,y1,x2,y2,mask){
+ const colour=document.getElementById('colour').value;
+ const size=Number(document.getElementById('size').value);
+
+ paintStroke(mask,t=>{
+  t.strokeStyle=tool==='eraser'?'rgba(0,0,0,1)':colour;
+  t.lineWidth=size;
+  t.lineCap='round';
+  t.lineJoin='round';
+  t.beginPath();
+  t.moveTo(x1,y1);
+  t.lineTo(x2,y2);
+  t.stroke();
+ });
+
+ if(tool==='eraser'&&mask){
+  // Erasing only affects the paint layer, never the black outline.
+ }
+}
+
+function drawShape(x,y){
+ const colour=document.getElementById('colour').value;
+ const size=Number(document.getElementById('size').value);
+ paintCtx.strokeStyle=colour;
+ paintCtx.lineWidth=size;
+ paintCtx.lineCap='round';
+ paintCtx.lineJoin='round';
+ paintCtx.beginPath();
+
+ if(tool==='line'){
+  paintCtx.moveTo(startX,startY);
+  paintCtx.lineTo(x,y);
+ }
+ if(tool==='rect'){
+  paintCtx.rect(startX,startY,x-startX,y-startY);
+ }
+ if(tool==='circle'){
+  const r=Math.hypot(x-startX,y-startY);
+  paintCtx.arc(startX,startY,r,0,Math.PI*2);
+ }
+ paintCtx.stroke();
+}
+
+function down(e){
+ e.preventDefault();
+ const p=position(e);
+
+ if(tool==='fill'){
+  fillAt(p.x,p.y);
+  return;
+ }
+
+ if(hasTemplate&&(tool==='brush'||tool==='eraser')){
+  activeMask=getRegionMask(p.x,p.y);
+  if(!activeMask){
+   status('Tap inside a closed outline to use Brush or Eraser without crossing its border.');
+   return;
+  }
+ }else{
+  activeMask=null;
+ }
+
+ snapshot();
+ drawing=true;
+ startX=p.x;
+ startY=p.y;
+ lastX=p.x;
+ lastY=p.y;
+
+ if(tool==='brush'||tool==='eraser'){
+  brushSegment(p.x,p.y,p.x+0.1,p.y+0.1,activeMask);
+ }else{
+  previewData=paintCtx.getImageData(0,0,W,H);
+ }
+}
+
+function move(e){
+ if(!drawing)return;
+ e.preventDefault();
+ const p=position(e);
+
+ if(tool==='brush'||tool==='eraser'){
+  if(tool==='eraser'){
+   // Erase paint only; outline layer stays untouched.
+   const temp=document.createElement('canvas');
+   temp.width=W;temp.height=H;
+   const t=temp.getContext('2d');
+   t.strokeStyle='rgba(0,0,0,1)';
+   t.lineWidth=Number(document.getElementById('size').value);
+   t.lineCap='round';
+   t.beginPath();
+   t.moveTo(lastX,lastY);
+   t.lineTo(p.x,p.y);
+   t.stroke();
+
+   const img=t.getImageData(0,0,W,H);
+   const d=img.data;
+   for(let i=0;i<activeMask.length;i++){
+    if(!activeMask[i])d[i*4+3]=0;
+   }
+   t.putImageData(img,0,0);
+   paintCtx.globalCompositeOperation='destination-out';
+   paintCtx.drawImage(temp,0,0);
+   paintCtx.globalCompositeOperation='source-over';
+  }else{
+   brushSegment(lastX,lastY,p.x,p.y,activeMask);
+  }
+  lastX=p.x;
+  lastY=p.y;
+ }else{
+  paintCtx.putImageData(previewData,0,0);
+  drawShape(p.x,p.y);
+ }
+}
+
+function up(e){
+ if(!drawing)return;
+ drawing=false;
+
+ if(tool!=='brush'&&tool!=='eraser'){
+  const p=position(e);
+  paintCtx.putImageData(previewData,0,0);
+  drawShape(p.x,p.y);
+ }
+ previewData=null;
+ activeMask=null;
+}
+
+inputCanvas.addEventListener('pointerdown',down);
+inputCanvas.addEventListener('pointermove',move);
+inputCanvas.addEventListener('pointerup',up);
+inputCanvas.addEventListener('pointercancel',up);
+
+function clearCanvas(){
+ if(confirm('Clear your drawing?')){
+  snapshot();
+  clearLayers();
+  status('Canvas cleared.');
+ }
+}
+
+function compositeCanvas(){
+ const out=document.createElement('canvas');
+ out.width=W;out.height=H;
+ const c=out.getContext('2d');
+ c.fillStyle=bgColor;
+ c.fillRect(0,0,W,H);
+ c.drawImage(paintCanvas,0,0);
+ c.drawImage(outlineCanvas,0,0);
+ return out;
+}
+
+function saveArtwork(){
+ if(!user){
+  alert('Please enter the studio first.');
+  return;
+ }
+ try{
+  const data={
+   paint:dataURL(paintCanvas),
+   outline:dataURL(outlineCanvas),
+   bg:bgColor,
+   template:hasTemplate
+  };
+  localStorage.setItem('cw-art-'+user,JSON.stringify(data));
+  status('Artwork saved on this device.');
+ }catch(e){
+  status('Device storage is full. Please download your artwork as PNG.');
+ }
+}
+
+function downloadPNG(){
+ const a=document.createElement('a');
+ a.download='colour-world-artwork.png';
+ a.href=compositeCanvas().toDataURL('image/png');
+ a.click();
+}
+
+document.getElementById('photo').addEventListener('change',e=>{
+ const file=e.target.files[0];
+ if(!file)return;
+ const img=new Image();
+ img.onload=()=>{
+  snapshot();
+  paintCtx.drawImage(img,0,0,W,H);
+  hasTemplate=false;
+  URL.revokeObjectURL(img.src);
+  status('Photo added. Choose a colouring page to use boundary-protected colouring.');
+ };
+ img.src=URL.createObjectURL(file);
+ e.target.value='';
+});
+
 function template(type){
- if(!user){alert('Enter the studio first.');return;}
- snapshot();resetCanvas();
- ctx.strokeStyle='#222';ctx.lineWidth=7;ctx.lineCap='round';ctx.lineJoin='round';
+ if(!user){
+  alert('Enter the studio first.');
+  return;
+ }
+
+ snapshot();
+ paintCtx.clearRect(0,0,W,H);
+ outlineCtx.clearRect(0,0,W,H);
+ hasTemplate=true;
+ activeMask=null;
+
+ outlineCtx.strokeStyle='#111111';
+ outlineCtx.lineWidth=7;
+ outlineCtx.lineCap='round';
+ outlineCtx.lineJoin='round';
+
  if(type==='flower'){
-  ctx.beginPath();
-  for(let i=0;i<8;i++){let a=i*Math.PI/4;ctx.moveTo(500,300);ctx.ellipse(500+100*Math.cos(a),300+100*Math.sin(a),48,85,a,0,Math.PI*2);}
-  ctx.stroke();ctx.beginPath();ctx.arc(500,300,48,0,Math.PI*2);ctx.stroke();
-  ctx.beginPath();ctx.moveTo(500,350);ctx.lineTo(500,560);ctx.moveTo(500,470);ctx.quadraticCurveTo(400,420,390,490);ctx.quadraticCurveTo(450,520,500,470);ctx.stroke();
+  outlineCtx.beginPath();
+  for(let i=0;i<8;i++){
+   const a=i*Math.PI/4;
+   outlineCtx.ellipse(500+100*Math.cos(a),300+100*Math.sin(a),48,85,a,0,Math.PI*2);
+  }
+  outlineCtx.stroke();
+  outlineCtx.beginPath();
+  outlineCtx.arc(500,300,48,0,Math.PI*2);
+  outlineCtx.stroke();
+
+  outlineCtx.beginPath();
+  outlineCtx.moveTo(500,350);
+  outlineCtx.lineTo(500,560);
+  outlineCtx.moveTo(500,470);
+  outlineCtx.quadraticCurveTo(400,420,390,490);
+  outlineCtx.quadraticCurveTo(450,520,500,470);
+  outlineCtx.stroke();
+
  }else if(type==='house'){
-  ctx.beginPath();ctx.moveTo(220,330);ctx.lineTo(500,100);ctx.lineTo(780,330);ctx.lineTo(730,330);ctx.lineTo(730,560);ctx.lineTo(270,560);ctx.lineTo(270,330);ctx.closePath();ctx.stroke();
-  ctx.strokeRect(430,400,140,160);ctx.strokeRect(320,370,75,75);ctx.strokeRect(610,370,75,75);
+  outlineCtx.beginPath();
+  outlineCtx.moveTo(220,330);
+  outlineCtx.lineTo(500,100);
+  outlineCtx.lineTo(780,330);
+  outlineCtx.lineTo(730,330);
+  outlineCtx.lineTo(730,560);
+  outlineCtx.lineTo(270,560);
+  outlineCtx.lineTo(270,330);
+  outlineCtx.closePath();
+  outlineCtx.stroke();
+
+  outlineCtx.strokeRect(430,400,140,160);
+  outlineCtx.strokeRect(320,370,75,75);
+  outlineCtx.strokeRect(610,370,75,75);
+
  }else if(type==='sun'){
-  ctx.beginPath();ctx.arc(500,320,130,0,Math.PI*2);ctx.stroke();
-  for(let i=0;i<12;i++){let a=i*Math.PI/6;ctx.beginPath();ctx.moveTo(500+150*Math.cos(a),320+150*Math.sin(a));ctx.lineTo(500+230*Math.cos(a),320+230*Math.sin(a));ctx.stroke();}
+  outlineCtx.beginPath();
+  outlineCtx.arc(500,320,130,0,Math.PI*2);
+  outlineCtx.stroke();
+
+  for(let i=0;i<12;i++){
+   const a=i*Math.PI/6;
+   outlineCtx.beginPath();
+   outlineCtx.moveTo(500+150*Math.cos(a),320+150*Math.sin(a));
+   outlineCtx.lineTo(500+230*Math.cos(a),320+230*Math.sin(a));
+   outlineCtx.stroke();
+  }
+
  }else if(type==='butterfly'){
-  ctx.beginPath();ctx.ellipse(400,260,120,155,-.6,0,Math.PI*2);ctx.ellipse(600,260,120,155,.6,0,Math.PI*2);ctx.ellipse(420,440,90,100,.5,0,Math.PI*2);ctx.ellipse(580,440,90,100,-.5,0,Math.PI*2);ctx.stroke();
-  ctx.beginPath();ctx.moveTo(500,200);ctx.lineTo(500,520);ctx.moveTo(500,210);ctx.quadraticCurveTo(420,100,400,150);ctx.moveTo(500,210);ctx.quadraticCurveTo(580,100,600,150);ctx.stroke();
+  outlineCtx.beginPath();
+  outlineCtx.ellipse(400,260,120,155,-.6,0,Math.PI*2);
+  outlineCtx.ellipse(600,260,120,155,.6,0,Math.PI*2);
+  outlineCtx.ellipse(420,440,90,100,.5,0,Math.PI*2);
+  outlineCtx.ellipse(580,440,90,100,-.5,0,Math.PI*2);
+  outlineCtx.stroke();
+
+  outlineCtx.beginPath();
+  outlineCtx.moveTo(500,200);
+  outlineCtx.lineTo(500,520);
+  outlineCtx.moveTo(500,210);
+  outlineCtx.quadraticCurveTo(420,100,400,150);
+  outlineCtx.moveTo(500,210);
+  outlineCtx.quadraticCurveTo(580,100,600,150);
+  outlineCtx.stroke();
+
+ }else if(type==='heart'){
+  outlineCtx.beginPath();
+  outlineCtx.moveTo(500,530);
+  outlineCtx.bezierCurveTo(80,260,300,70,500,240);
+  outlineCtx.bezierCurveTo(700,70,920,260,500,530);
+  outlineCtx.closePath();
+  outlineCtx.stroke();
+ }
+ status('Colouring page ready. Tap inside a closed area with Brush or Fill Tool.');
+}
+</script>
+</body>
+</html>
+neTo(500,520);ctx.moveTo(500,210);ctx.quadraticCurveTo(420,100,400,150);ctx.moveTo(500,210);ctx.quadraticCurveTo(580,100,600,150);ctx.stroke();
  }else if(type==='heart'){
   ctx.beginPath();ctx.moveTo(500,530);ctx.bezierCurveTo(80,260,300,70,500,240);ctx.bezierCurveTo(700,70,920,260,500,530);ctx.stroke();
  }
