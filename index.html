@@ -1,0 +1,212 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Colour World Drawing Studio</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;font-family:Arial,sans-serif;background:#f5f3ff;color:#25213b}
+header{background:linear-gradient(110deg,#7546df,#ed55a8);color:white;padding:18px;text-align:center}
+header h1{margin:0;font-size:25px}
+header p{margin:7px 0 0}
+.container{max-width:1100px;margin:auto;padding:15px}
+.panel{background:white;padding:15px;border-radius:16px;margin:12px 0;box-shadow:0 3px 14px #2221}
+h2{margin:5px 0 12px}
+button,.upload-label{border:0;border-radius:9px;padding:11px 14px;background:#7546df;color:white;font-weight:bold;cursor:pointer;margin:4px}
+button:hover,.upload-label:hover{opacity:.85}
+button.active{background:#e94f9f}
+input,select{padding:9px;border:1px solid #ddd;border-radius:8px;margin:5px}
+.toolbar{display:flex;flex-wrap:wrap;align-items:center;gap:5px}
+canvas{display:block;width:100%;height:auto;max-height:70vh;background:white;border:2px solid #ddd;border-radius:10px;touch-action:none}
+#login{max-width:420px;margin:50px auto;text-align:center}
+#app{display:none}
+#login input{width:90%;padding:13px}
+#status{color:#665b80;font-size:13px}
+#colour{width:48px;height:40px;padding:2px}
+.category{display:flex;flex-wrap:wrap;gap:5px}
+footer{text-align:center;padding:25px;color:#766e88;font-size:13px}
+@media(max-width:600px){header h1{font-size:21px}.container{padding:9px}.panel{padding:10px}button{padding:10px;font-size:13px}}
+</style>
+</head>
+<body>
+<header>
+<h1>🎨 Colour World Drawing Studio</h1>
+<p>Imagine • Draw • Colour • Create</p>
+</header>
+
+<div id="login" class="panel">
+<h2>Welcome to Colour World! 🌈</h2>
+<p>Enter a username to open your drawing studio.</p>
+<input id="username" placeholder="Your username" maxlength="30">
+<br>
+<button onclick="login()">Enter Studio</button>
+<p id="loginMessage"></p>
+<small>This is a demo login, not secure account authentication.</small>
+</div>
+
+<div id="app" class="container">
+<div class="panel">
+<h2>Welcome, <span id="welcome"></span>! 👋</h2>
+<button onclick="logout()">Sign out</button>
+</div>
+
+<div class="panel">
+<h2>🖌️ Drawing Studio</h2>
+<div class="toolbar">
+<button class="active" data-tool="brush" onclick="setTool('brush',this)">Brush</button>
+<button data-tool="eraser" onclick="setTool('eraser',this)">Eraser</button>
+<button data-tool="line" onclick="setTool('line',this)">Line</button>
+<button data-tool="rect" onclick="setTool('rect',this)">Rectangle</button>
+<button data-tool="circle" onclick="setTool('circle',this)">Circle</button>
+<label>Colour <input type="color" id="colour" value="#222222"></label>
+<label>Size <input type="range" id="size" min="1" max="40" value="5"></label>
+</div>
+<div class="toolbar">
+<button onclick="undo()">↶ Undo</button>
+<button onclick="redo()">↷ Redo</button>
+<button onclick="clearCanvas()">Clear</button>
+<button onclick="saveArtwork()">Save on Device</button>
+<button onclick="downloadPNG()">Download PNG</button>
+<label class="upload-label">Upload Photo <input type="file" id="photo" accept="image/*" hidden></label>
+</div>
+<canvas id="canvas" width="1000" height="650"></canvas>
+<p id="status">Your artwork is stored on this device only when you save it.</p>
+</div>
+
+<div class="panel">
+<h2>🌸 Colouring Book Studio</h2>
+<p>Choose a ready-made outline and colour it.</p>
+<div class="category">
+<button onclick="template('flower')">🌺 Flower</button>
+<button onclick="template('house')">🏠 House</button>
+<button onclick="template('sun')">☀️ Sun</button>
+<button onclick="template('butterfly')">🦋 Butterfly</button>
+<button onclick="template('heart')">❤️ Heart</button>
+</div>
+<p><small>Choose Brush or Eraser above, then colour inside the outline. More colouring pages can be added in future updates.</small></p>
+</div>
+</div>
+
+<footer>Colour World Drawing Studio · Your creativity, your device.</footer>
+
+<script>
+const canvas=document.getElementById('canvas');
+const ctx=canvas.getContext('2d');
+let drawing=false, tool='brush',startX=0,startY=0;
+let undoStack=[],redoStack=[];
+let user='';
+
+function login(){
+ const name=document.getElementById('username').value.trim();
+ if(!name){document.getElementById('loginMessage').textContent='Please enter a username.';return;}
+ user=name;
+ document.getElementById('welcome').textContent=user;
+ document.getElementById('login').style.display='none';
+ document.getElementById('app').style.display='block';
+ const saved=localStorage.getItem('cw-art-'+user);
+ if(saved){const img=new Image();img.onload=()=>ctx.drawImage(img,0,0);img.src=saved;}
+ else resetCanvas();
+}
+function logout(){
+ document.getElementById('app').style.display='none';
+ document.getElementById('login').style.display='block';
+ user='';
+}
+function resetCanvas(){ctx.fillStyle='white';ctx.fillRect(0,0,canvas.width,canvas.height);}
+function snapshot(){undoStack.push(canvas.toDataURL());if(undoStack.length>30)undoStack.shift();redoStack=[];}
+function restore(data){let img=new Image();img.onload=()=>{ctx.clearRect(0,0,canvas.width,canvas.height);ctx.drawImage(img,0,0);};img.src=data;}
+function undo(){if(!undoStack.length)return;redoStack.push(canvas.toDataURL());restore(undoStack.pop());}
+function redo(){if(!redoStack.length)return;undoStack.push(canvas.toDataURL());restore(redoStack.pop());}
+function setTool(t,btn){tool=t;document.querySelectorAll('[data-tool]').forEach(b=>b.classList.remove('active'));btn.classList.add('active');}
+function position(e){
+ const r=canvas.getBoundingClientRect();
+ return {x:(e.clientX-r.left)*canvas.width/r.width,y:(e.clientY-r.top)*canvas.height/r.height};
+}
+function down(e){
+ e.preventDefault();const p=position(e);
+ snapshot();drawing=true;startX=p.x;startY=p.y;
+ if(tool==='brush'||tool==='eraser'){
+ ctx.beginPath();ctx.moveTo(p.x,p.y);ctx.lineCap='round';ctx.lineJoin='round';
+ ctx.strokeStyle=tool==='eraser'?'white':document.getElementById('colour').value;
+ ctx.lineWidth=document.getElementById('size').value;
+ ctx.lineTo(p.x+.1,p.y+.1);ctx.stroke();
+ }
+}
+function move(e){
+ if(!drawing)return;e.preventDefault();const p=position(e);
+ if(tool==='brush'||tool==='eraser'){
+ ctx.strokeStyle=tool==='eraser'?'white':document.getElementById('colour').value;
+ ctx.lineWidth=document.getElementById('size').value;
+ ctx.lineTo(p.x,p.y);ctx.stroke();
+ }else{
+ restorePreview();
+ ctx.strokeStyle=document.getElementById('colour').value;
+ ctx.lineWidth=document.getElementById('size').value;
+ ctx.beginPath();
+ if(tool==='line'){ctx.moveTo(startX,startY);ctx.lineTo(p.x,p.y);}
+ if(tool==='rect')ctx.rect(startX,startY,p.x-startX,p.y-startY);
+ if(tool==='circle'){let r=Math.hypot(p.x-startX,p.y-startY);ctx.arc(startX,startY,r,0,Math.PI*2);}
+ ctx.stroke();
+ }
+}
+let previewBase='';
+function restorePreview(){if(!previewBase)return;let img=new Image();img.src=previewBase;if(img.complete)ctx.drawImage(img,0,0);}
+function up(e){
+ if(!drawing)return;drawing=false;
+ if(tool!=='brush'&&tool!=='eraser'){
+ const p=position(e);
+ ctx.strokeStyle=document.getElementById('colour').value;
+ ctx.lineWidth=document.getElementById('size').value;
+ ctx.beginPath();
+ if(tool==='line'){ctx.moveTo(startX,startY);ctx.lineTo(p.x,p.y);}
+ if(tool==='rect')ctx.rect(startX,startY,p.x-startX,p.y-startY);
+ if(tool==='circle'){let r=Math.hypot(p.x-startX,p.y-startY);ctx.arc(startX,startY,r,0,Math.PI*2);}
+ ctx.stroke();
+ }
+ previewBase='';
+}
+canvas.addEventListener('pointerdown',e=>{previewBase=canvas.toDataURL();down(e);});
+canvas.addEventListener('pointermove',move);
+canvas.addEventListener('pointerup',up);
+canvas.addEventListener('pointercancel',up);
+function clearCanvas(){if(confirm('Clear your drawing?')){snapshot();resetCanvas();}}
+function saveArtwork(){
+ if(!user){alert('Please enter the studio first.');return;}
+ try{localStorage.setItem('cw-art-'+user,canvas.toDataURL());document.getElementById('status').textContent='Artwork saved on this device.';}
+ catch(e){document.getElementById('status').textContent='Device storage is full. Download your artwork as PNG instead.';}
+}
+function downloadPNG(){
+ const a=document.createElement('a');a.download='colour-world-artwork.png';a.href=canvas.toDataURL('image/png');a.click();
+}
+document.getElementById('photo').addEventListener('change',e=>{
+ const file=e.target.files[0];if(!file)return;
+ const img=new Image();img.onload=()=>{snapshot();ctx.drawImage(img,0,0,canvas.width,canvas.height);URL.revokeObjectURL(img.src);};
+ img.src=URL.createObjectURL(file);e.target.value='';
+});
+function template(type){
+ if(!user){alert('Enter the studio first.');return;}
+ snapshot();resetCanvas();
+ ctx.strokeStyle='#222';ctx.lineWidth=7;ctx.lineCap='round';ctx.lineJoin='round';
+ if(type==='flower'){
+  ctx.beginPath();
+  for(let i=0;i<8;i++){let a=i*Math.PI/4;ctx.moveTo(500,300);ctx.ellipse(500+100*Math.cos(a),300+100*Math.sin(a),48,85,a,0,Math.PI*2);}
+  ctx.stroke();ctx.beginPath();ctx.arc(500,300,48,0,Math.PI*2);ctx.stroke();
+  ctx.beginPath();ctx.moveTo(500,350);ctx.lineTo(500,560);ctx.moveTo(500,470);ctx.quadraticCurveTo(400,420,390,490);ctx.quadraticCurveTo(450,520,500,470);ctx.stroke();
+ }else if(type==='house'){
+  ctx.beginPath();ctx.moveTo(220,330);ctx.lineTo(500,100);ctx.lineTo(780,330);ctx.lineTo(730,330);ctx.lineTo(730,560);ctx.lineTo(270,560);ctx.lineTo(270,330);ctx.closePath();ctx.stroke();
+  ctx.strokeRect(430,400,140,160);ctx.strokeRect(320,370,75,75);ctx.strokeRect(610,370,75,75);
+ }else if(type==='sun'){
+  ctx.beginPath();ctx.arc(500,320,130,0,Math.PI*2);ctx.stroke();
+  for(let i=0;i<12;i++){let a=i*Math.PI/6;ctx.beginPath();ctx.moveTo(500+150*Math.cos(a),320+150*Math.sin(a));ctx.lineTo(500+230*Math.cos(a),320+230*Math.sin(a));ctx.stroke();}
+ }else if(type==='butterfly'){
+  ctx.beginPath();ctx.ellipse(400,260,120,155,-.6,0,Math.PI*2);ctx.ellipse(600,260,120,155,.6,0,Math.PI*2);ctx.ellipse(420,440,90,100,.5,0,Math.PI*2);ctx.ellipse(580,440,90,100,-.5,0,Math.PI*2);ctx.stroke();
+  ctx.beginPath();ctx.moveTo(500,200);ctx.lineTo(500,520);ctx.moveTo(500,210);ctx.quadraticCurveTo(420,100,400,150);ctx.moveTo(500,210);ctx.quadraticCurveTo(580,100,600,150);ctx.stroke();
+ }else if(type==='heart'){
+  ctx.beginPath();ctx.moveTo(500,530);ctx.bezierCurveTo(80,260,300,70,500,240);ctx.bezierCurveTo(700,70,920,260,500,530);ctx.stroke();
+ }
+}
+</script>
+</body>
+</html>
